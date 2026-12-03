@@ -1,6 +1,6 @@
 # Paper Companion: Design Doc
 
-**Current step: 5c** (see [Build order](#6-build-order))
+**Current step: 5d** (see [Build order](#6-build-order))
 
 ## 1. Idea
 
@@ -101,7 +101,7 @@ paper-companion/
 | 4 | Answer with Llama 3.2 3B via a llama.cpp server, with citations ✅ | Serving, prompting, RAG end to end |
 | 5 | Evaluation v1 on a small QASPER subset (**v1 done**) ✅ | Retrieval and answer metrics |
 | 5b | REST API with FastAPI (`api/`): add a paper, ask a question ✅ | HTTP, REST, request/response models |
-| 5c | README (score, demo, how to run) + a few tests | Presenting a project, pytest |
+| 5c | README (score, demo, how to run) + a few tests ✅ | Presenting a project, pytest |
 | 5d | Docker: containerize the API (moved up from 14) | Images, containers |
 | 6 | Improve retrieval: chunking, keyword + vector hybrid, reranker; measure each change | Experiments |
 | 7 | PDF parser comparison, using arXiv HTML as the answer key | Parsing quality |

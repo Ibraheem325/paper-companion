@@ -5,14 +5,26 @@ of `../docs/design.md`; update both when a step is finished.
 
 Last synced commit: (none yet; run `/kb-sync`)
 
-## Current step: 5c, README (score, demo, how to run) + a few tests
+## Current step: 5d, Docker: containerize the API
 
-**Goal:** make the repo showable: a README with the baseline score, a demo and run instructions, plus a few pytest tests.
+**Goal:** package the API (Python, code, dependencies) into a Docker image so it runs with one `docker run`. `llama-server` stays on the Mac (Docker on macOS can't use the M1 GPU); the container reaches it via `LLM_URL`.
 
 **Done so far:** nothing yet.
 
 **Next action:**
-- Start 5c: first pytest test
+- Start 5d: install Docker Desktop and check it runs (mind the 8 GB RAM)
+
+## Finished: Step 5c, README + a few tests ✅ (2026-12-03)
+
+- `uv add --dev pytest`; `uv run pytest` → 7 passed, ~8 s (mostly importing torch/sentence-transformers)
+- `tests/test_chunking.py` (4): one chunk for short text, count and size, neighbours share the overlap, no word lost (size 5, overlap 2 on 10 words)
+- `tests/test_api.py` (3, FastAPI `TestClient`, no server/LLM/internet): `/health` 200, `/ask` unknown paper 404, missing `question` 422
+- `README.md`: what it is, pipeline, results (baseline + error analysis), demo with curl, how to run, limitations, roadmap
+
+**Gotchas hit:**
+- Test file first landed in `src/paper_companion/api/tests/` → moved to root `tests/` (design §5); `rmdir` failed because of `__pycache__/` → `rm -r`
+- 5 `DeprecationWarning`s about SWIG come from PyMuPDF (imported via `api/main.py` → `ingest/arxiv.py`): harmless
+- README with nested code fences broke the chat box → inner code indented by 4 spaces instead
 
 ## Finished: Step 5b, REST API with FastAPI ✅ (2026-12-03)
 
@@ -103,6 +115,7 @@ Newest first. One line per session: date, what I tried, what I learned.
 
 | Date | Step | What I did | What I learned |
 |---|---|---|---|
+| 2026-12-03 | 5c ✅ | pytest tests for chunking + API (TestClient); wrote the README | Tests pin down behaviour so later changes can't silently break it; tests live next to `src/`, not in it; a README shows score + limitations honestly |
 | 2026-12-03 | 5 ✅, 5b ✅ | Moved eval into `eval/qasper.py` (smoke test matched notebook); built FastAPI `/health`, `/papers`, `/ask`; diagnosed a wrong BERT answer | Eval code belongs next to `src/`, not in it; endpoints + Pydantic models + status codes; the API made a retrieval miss visible (MLM never retrieved) |
 | 2026-12-03 | 5 | Added temperature=0 to `answer()`; ran labelling on 20 papers (55 questions); re-ran 5 server errors | Baseline F1 0.45; retrieval misses ≈ generation misses at scale; small samples hide whole failure types |
 | 2026-12-01 | 5 | QASPER → our format; hit@k on 20 papers; Llama answers scored with token F1; short-answer prompt; labelled each failure (retrieval / generation / unanswerable / table) | Padding lowers precision, not recall; one score on 14 questions swings (0.56 vs 0.44) → temperature 0 + more questions; retrieval wasn't the bottleneck on 5 papers, the 3B model was |
