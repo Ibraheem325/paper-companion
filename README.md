@@ -144,6 +144,21 @@ uv run pytest
 
 To use a different engine, point `LLM_URL` at any OpenAI-compatible chat endpoint.
 
+## Run with Docker
+
+The API runs in a container; the LLM stays on the host (Docker on macOS can't use the Apple GPU), reached through `host.docker.internal`.
+
+~~~bash
+# Terminal 1: the LLM on the host
+llama-server -hf bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M -c 4096 --port 8080
+
+# Terminal 2: build and run the API container
+docker build -t paper-companion-api .
+docker run --rm -p 8000:8000 -v "$PWD/data:/app/data" paper-companion-api
+~~~
+
+`-v` shares `data/` so indexed papers persist. To use another LLM server, add `-e LLM_URL=...`.
+
 ## Limitations
 
 - Subsections are merged into their parent section, so long sections dilute retrieval: for BERT, the "Masked LM" chunk is not retrieved for "What are the two pre-training tasks?".
