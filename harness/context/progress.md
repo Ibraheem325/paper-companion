@@ -5,14 +5,37 @@ of `../docs/design.md`; update both when a step is finished.
 
 Last synced commit: (none yet; run `/kb-sync`)
 
-## Current step: 5, Evaluation v1 on a QASPER subset
+## Current step: 5c, README (score, demo, how to run) + a few tests
 
-**Goal:** measure retrieval and answer quality on a QASPER subset instead of
-judging from one question at a time.
+**Goal:** make the repo showable: a README with the baseline score, a demo and run instructions, plus a few pytest tests.
+
+**Done so far:** nothing yet.
+
+**Next action:**
+- Start 5c: first pytest test
+
+## Finished: Step 5b, REST API with FastAPI ✅ (2026-12-03)
+
+Module: `src/paper_companion/api/main.py`. Run: `uv run fastapi dev src/paper_companion/api/main.py --port 8001`.
+- `GET /health` → `{"status": "ok"}`
+- `POST /papers {arxiv_id}` → fetch → chunk + embed → save index; 201 Created; 404 if arXiv has neither HTML nor PDF, 502 if arXiv unreachable. BERT 1810.04805 → html, 7 sections, 39 chunks
+- `POST /ask {arxiv_id, question, k=3}` → `{answer, sources[section, chunk, score]}`; 404 if no index, 503 if llama-server is down; 422 automatic on a bad request body
+- Pydantic models define request/response shapes; `/docs` page generated automatically
+- `/ask` uses `answer()`'s default `temperature=0`, so answers repeat run to run (near-ties aside)
+
+**Gotchas hit:**
+- `[Errno 48] Address already in use` on port 8000 (another server, probably `http.server`) → `--port 8001`
+- `uv run` must be run from the repo root to find the project
+
+**Step 6 test case (BERT 1810.04805, "What are the two pre-training tasks?"):** retrieval miss: no top-3 chunk mentions "masked" (MLM), one mentions "next sentence" (NSP). Llama got NSP, filled the 2nd slot with "unidirectional language models", and invented the citation `[3 BERT C.2]`. Causes: subsections merged into one big `3 BERT` section; nothing checks citations against retrieved sections
+
+## Finished: Step 5, Evaluation v1 on a QASPER subset ✅ (2026-12-03)
+
+Script: `eval/qasper.py` (repo root, decision #20) → `uv run python eval/qasper.py --papers 20`. Notebook: `06_Qasper.ipynb`. Smoke test on 2 papers matched the notebook exactly (7 questions, 6 ok, 1 generation miss).
 
 **Plan change (2026-11-30, decision #17):** keep this step small, then 5b API → 5c README + tests → 5d Docker.
 
-**Done so far** (all in `notebooks/06_Qasper.ipynb`):
+**What we did** (in `notebooks/06_Qasper.ipynb`):
 - Loaded QASPER validation (281 papers); looked at one answer's fields (`extractive_spans`, `evidence`, …)
 - Answer types for the first answer of each question (1005 questions): extractive 530, abstractive 264, yes/no 116, unanswerable 95
 - `qasper_to_paper()` turns a QASPER paper into our `paper` format → `build_index()`: 1912.01214 → 18 sections, 30 chunks
@@ -29,10 +52,7 @@ judging from one question at a time.
 **Gotchas hit:**
 - `ConnectError: Connection refused` → llama-server wasn't running (start it in its own terminal)
 - After a kernel restart the `FORMAT_RULE` patch is gone; keep the patch in the same cell as the run
-- 5 `HTTPStatusError`s at the end of the 20-paper run; the same questions passed on retry → transient server error. Log `e.response.status_code` next time
-
-**Next action:**
-- Move the eval code (`qasper_to_paper`, `first_hit_rank`, `gold_text`, `token_f1`, `clean_pred`, labelling run) into `src/paper_companion/eval/` and close Step 5
+- 5 `HTTPStatusError`s at the end of the 20-paper run; the same questions passed on retry → transient server error. `eval/qasper.py` now logs the status code
 
 ## Finished: Step 4, Answer with Llama 3.2 3B via a llama.cpp server, with citations ✅ (2026-11-14)
 
@@ -83,6 +103,7 @@ Newest first. One line per session: date, what I tried, what I learned.
 
 | Date | Step | What I did | What I learned |
 |---|---|---|---|
+| 2026-12-03 | 5 ✅, 5b ✅ | Moved eval into `eval/qasper.py` (smoke test matched notebook); built FastAPI `/health`, `/papers`, `/ask`; diagnosed a wrong BERT answer | Eval code belongs next to `src/`, not in it; endpoints + Pydantic models + status codes; the API made a retrieval miss visible (MLM never retrieved) |
 | 2026-12-03 | 5 | Added temperature=0 to `answer()`; ran labelling on 20 papers (55 questions); re-ran 5 server errors | Baseline F1 0.45; retrieval misses ≈ generation misses at scale; small samples hide whole failure types |
 | 2026-12-01 | 5 | QASPER → our format; hit@k on 20 papers; Llama answers scored with token F1; short-answer prompt; labelled each failure (retrieval / generation / unanswerable / table) | Padding lowers precision, not recall; one score on 14 questions swings (0.56 vs 0.44) → temperature 0 + more questions; retrieval wasn't the bottleneck on 5 papers, the 3B model was |
 | 2026-11-14 | 4 ✅ | Installed llama.cpp, served Llama 3.2 3B Q4, did RAG by hand with curl, then in Python, moved it into `generate/answer.py` | Server + OpenAI API; system vs user message; grounding; prompt order matters; example leakage; prefix caching |
