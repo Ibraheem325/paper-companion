@@ -107,7 +107,13 @@
   .msg.bot h4 { margin: 12px 0 6px; font-size: 15px; }
   .msg.bot ul, .msg.bot ol { padding-left: 20px; }
   .msg.bot pre { background: var(--code); padding: 10px; border-radius: 8px; overflow-x: auto; position: relative; }
-  .msg.bot pre .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; }
+  .msg.bot pre .copy {
+    position: absolute; top: 6px; right: 6px; display: grid; place-items: center;
+    width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;
+    background: transparent; color: var(--muted); opacity: .7;
+  }
+  .msg.bot pre .copy:hover { opacity: 1; color: var(--text); background: var(--line); }
+  .msg.bot pre .copy.done { opacity: 1; color: var(--accent); }
   .msg.bot pre code { background: none; padding: 0; }
   .msg.bot blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
   .msg.bot hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
@@ -351,6 +357,12 @@ function renderAll(md) {
 
 // ---------- Chat ----------
 
+// Icons for the copy button on code blocks: two overlapping squares, then a tick.
+const svg = (body) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const ICON_COPY = svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
+const ICON_CHECK = svg('<path d="M5 12l5 5L20 7"/>');
+
 // Block Markdown for Claude's answers: headings, lists, code, tables, quotes.
 function markdown(text) {
   const lines = text.replace(/\r/g, "").split("\n");
@@ -364,7 +376,7 @@ function markdown(text) {
       const code = [];
       for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
       i++;
-      out.push(`<pre><button class="copy" title="Copy">Copy</button><code>${esc(code.join("\n"))}</code></pre>`);
+      out.push(`<pre><button class="copy" title="Copy" aria-label="Copy code">${ICON_COPY}</button><code>${esc(code.join("\n"))}</code></pre>`);
     } else if (/^\s*\|/.test(line)) {
       const block = [];
       for (; i < lines.length && /^\s*\|/.test(lines[i]); i++) block.push(lines[i]);
@@ -488,8 +500,10 @@ $("chat").addEventListener("click", async (e) => {
   const b = e.target.closest("button.copy");
   if (!b) return;
   await navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent);
-  b.textContent = "Copied ✓";
-  setTimeout(() => { b.textContent = "Copy"; }, 1500);
+  b.innerHTML = ICON_CHECK;
+  b.classList.add("done");
+  b.title = "Copied";
+  setTimeout(() => { b.innerHTML = ICON_COPY; b.classList.remove("done"); b.title = "Copy"; }, 1500);
 });
 drawChat();
 

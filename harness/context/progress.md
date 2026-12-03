@@ -10,11 +10,29 @@ Last synced commit: (none yet; run `/kb-sync`)
 **Goal:** measure retrieval and answer quality on a QASPER subset instead of
 judging from one question at a time.
 
-**Done so far:**
-- (nothing yet)
+**Plan change (2026-11-30, decision #17):** keep this step small, then 5b API → 5c README + tests → 5d Docker.
+
+**Done so far** (all in `notebooks/06_Qasper.ipynb`):
+- Loaded QASPER validation (281 papers); looked at one answer's fields (`extractive_spans`, `evidence`, …)
+- Answer types for the first answer of each question (1005 questions): extractive 530, abstractive 264, yes/no 116, unanswerable 95
+- `qasper_to_paper()` turns a QASPER paper into our `paper` format → `build_index()`: 1912.01214 → 18 sections, 30 chunks
+- Retrieval, 20 papers / 49 questions with evidence: hit@1 16%, hit@3 41%, hit@5 63%
+- Answers (Llama, k=5), 5 papers / 14 questions, scored with token F1 (best over annotators):
+  - Default prompt: F1 0.32, recall 0.58 → Llama often *found* the gold answer but padded it with words (recall 1.00, F1 0.17–0.22)
+  - Short-answer `FORMAT_RULE` (patched in the notebook only, decision #19): F1 0.56, then 0.44 on a rerun with the same setup → answers change run to run (server default temperature 0.8)
+- Error analysis (short format, 5 papers): 7 ok, **0 retrieval misses**, 3 generation misses (made-up language pairs; "1.6 million" for Reddit topics; "I do not know" when the answer was "No"), 2 unanswerable questions answered anyway instead of "I do not know", 1 answer only in a table (`qasper_to_paper` skips `figures_and_tables`), 1 metric miss (right names vs gold `BIBREF19`)
+- Lesson: on these papers the 3B model is the bottleneck, not retrieval; 14 questions is too few to trust one score
+- `answer()` now sends `temperature` (default 0, decision #18); one self-contained labelling cell at the bottom of the notebook (no earlier cells needed)
+- **Baseline (20 papers, 55 questions, temperature 0, short `FORMAT_RULE`, k=5):** mean F1 0.45, recall 0.43; ok 26, retrieval miss 13, generation miss 12, unanswerable answered 3, table evidence 1. Saved in `data/eval/step5_baseline.json`
+- Lesson: at 55 questions, retrieval misses ≈ generation misses (5 papers showed 0 retrieval misses); some retrieval misses may be false (evidence longer than one chunk can never match as one substring). Recall < F1 now: short answers are sometimes too short
+
+**Gotchas hit:**
+- `ConnectError: Connection refused` → llama-server wasn't running (start it in its own terminal)
+- After a kernel restart the `FORMAT_RULE` patch is gone; keep the patch in the same cell as the run
+- 5 `HTTPStatusError`s at the end of the 20-paper run; the same questions passed on retry → transient server error. Log `e.response.status_code` next time
 
 **Next action:**
-- (decide with the tutor)
+- Move the eval code (`qasper_to_paper`, `first_hit_rank`, `gold_text`, `token_f1`, `clean_pred`, labelling run) into `src/paper_companion/eval/` and close Step 5
 
 ## Finished: Step 4, Answer with Llama 3.2 3B via a llama.cpp server, with citations ✅ (2026-11-14)
 
@@ -65,6 +83,8 @@ Newest first. One line per session: date, what I tried, what I learned.
 
 | Date | Step | What I did | What I learned |
 |---|---|---|---|
+| 2026-12-03 | 5 | Added temperature=0 to `answer()`; ran labelling on 20 papers (55 questions); re-ran 5 server errors | Baseline F1 0.45; retrieval misses ≈ generation misses at scale; small samples hide whole failure types |
+| 2026-12-01 | 5 | QASPER → our format; hit@k on 20 papers; Llama answers scored with token F1; short-answer prompt; labelled each failure (retrieval / generation / unanswerable / table) | Padding lowers precision, not recall; one score on 14 questions swings (0.56 vs 0.44) → temperature 0 + more questions; retrieval wasn't the bottleneck on 5 papers, the 3B model was |
 | 2026-11-14 | 4 ✅ | Installed llama.cpp, served Llama 3.2 3B Q4, did RAG by hand with curl, then in Python, moved it into `generate/answer.py` | Server + OpenAI API; system vs user message; grounding; prompt order matters; example leakage; prefix caching |
 | 2026-11-12 | 3 ✅ | Chunked a paper, embedded with bge-small, searched by cosine similarity, tried the query prefix, moved it into `index/` + `retrieve/` | Chunks & overlap; embeddings = one fixed-size vector per chunk; dot product of normalized vectors; rank over score; kernel restarts wipe variables |
 | 2026-11-11 | 2 ✅ | Fetched arXiv HTML, split by section, cleaned text, tested a 2nd paper, moved code into `ingest/arxiv.py`, added PDF fallback | Why HTML beats PDF (structure, LaTeX); parsers leave junk (captions, duplicated math) you must inspect; notebook → module |

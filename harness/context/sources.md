@@ -17,7 +17,9 @@ GitHub READMEs, papers or model/dataset cards only when the docs don't cover it.
 | vLLM | https://docs.vllm.ai | 9, 10 |
 | SGLang | https://docs.sglang.io | 10 |
 | LangChain and LangGraph | https://docs.langchain.com | 8, 11 |
-| Docker | https://docs.docker.com | 14 |
+| FastAPI (REST API) | https://fastapi.tiangolo.com/ | 5b |
+| pytest | https://docs.pytest.org | 5c |
+| Docker | https://docs.docker.com | 5d, 14 |
 | Kubernetes | https://kubernetes.io/docs/ | 15 |
 | Google Colab FAQ | https://research.google.com/colaboratory/faq.html | 9, 10 |
 

@@ -10,6 +10,10 @@ it and get answers grounded in the paper's text.
 The real goal is **learning**. Each part of the app is a reason to learn one
 technology hands-on. Finishing fast is not the goal.
 
+**Update (2026-11-30, decision #17):** ship a small, showable version first
+(Steps 5 → 5d: eval, REST API, README, Docker) so the repo can go on my CV,
+then keep adding the remaining steps on top of it.
+
 **Users:** me first, for literature reviews in computer science. Later,
 possibly other researchers. Users are technical.
 
@@ -95,7 +99,10 @@ paper-companion/
 | 2 | Fetch one arXiv paper (HTML first, PDF fallback) and split it by section ✅ | Ingestion, parsing |
 | 3 | Chunk, embed, vector search, without frameworks ✅ | Embeddings, similarity search |
 | 4 | Answer with Llama 3.2 3B via a llama.cpp server, with citations ✅ | Serving, prompting, RAG end to end |
-| 5 | Evaluation v1 on a QASPER subset (**v1 done**) | Retrieval and answer metrics |
+| 5 | Evaluation v1 on a small QASPER subset (**v1 done**) | Retrieval and answer metrics |
+| 5b | REST API with FastAPI (`api/`): add a paper, ask a question | HTTP, REST, request/response models |
+| 5c | README (score, demo, how to run) + a few tests | Presenting a project, pytest |
+| 5d | Docker: containerize the API (moved up from 14) | Images, containers |
 | 6 | Improve retrieval: chunking, keyword + vector hybrid, reranker; measure each change | Experiments |
 | 7 | PDF parser comparison, using arXiv HTML as the answer key | Parsing quality |
 | 8 | Rebuild the pipeline with LangChain and compare to the hand-built one | LangChain |
@@ -104,6 +111,6 @@ paper-companion/
 | 11 | LangGraph answer → verify → retry loop | LangGraph, state, loops |
 | 12 | Multi-paper comparison table, scored on ArxivDIGESTables | Synthesis, evaluation |
 | 13 | Related papers via the Semantic Scholar API and SPECTER2 | Paper-level retrieval |
-| 14 | Docker: containerize the services | Images, containers |
+| 14 | Docker: containerize the remaining services (the API was done in 5d) | Images, containers |
 | 15 | Kubernetes on a local cluster | Pods, services, jobs |
 | 16 | Optional: fine-tune an embedding model | Training with transformers |

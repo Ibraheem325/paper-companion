@@ -36,9 +36,10 @@ def plain_math(text):
     return re.sub(r"\$([^$]+)\$", lambda m: re.sub(r"\s*=\s*", " = ", m.group(1)), text)
 
 
-def answer(question, arxiv_id, k=3):
+def answer(question, arxiv_id, k=3, temperature=0.0):
     chunks, vectors = load_index(arxiv_id)
     hits = search(question, chunks, vectors, k=k)
-    response = httpx.post(LLM_URL, json={"messages": build_messages(question, hits)}, timeout=60)
+    payload = {"messages": build_messages(question, hits), "temperature": temperature}
+    response = httpx.post(LLM_URL, json=payload, timeout=60)
     response.raise_for_status()
     return plain_math(response.json()["choices"][0]["message"]["content"]), hits

@@ -23,3 +23,6 @@ new one that says "replaces #N".
 | 14 | 2026-11-14 | 4 | Call the server with plain `httpx`, no SDK | Already a dependency; framework-free like Step 3 | `openai` Python SDK |
 | 15 | 2026-11-14 | 4 | Keep LaTeX in the index; strip `$…$` only in answers (`plain_math`) | The model reads LaTeX fine; re-indexing not needed | Strip at ingestion; ask the model in the prompt |
 | 16 | 2026-11-14 | — | Dashboard chat may also edit `harness/site/**` | Lets Claude fix the dashboard directly | Paste every change by hand |
+| 17 | 2026-11-30 | 5 | Fast track: keep Step 5 small, then add 5b REST API (FastAPI), 5c README + tests, 5d Docker (moved up from 14) before Step 6 | Get a showable repo for my CV/GitHub sooner; many job posts ask for REST APIs; add the other steps on top over time | Original order (API never a step, Docker at 14) |
+| 18 | 2026-12-01 | 5 | `answer()` sends `temperature` to the server, default 0 | The server's default sampling (0.8) made the same eval swing from F1 0.56 to 0.44; greedy answers make runs comparable | Keep the server default; average several sampled runs |
+| 19 | 2026-12-01 | 5 | For QASPER eval, use a short-answer `FORMAT_RULE` (patched in the notebook); the app keeps its sentence-style rule | Token F1 punishes padding: same answers went from F1 0.32 to 0.56 | Change the app's rule too; strip padding after generation |
