@@ -73,6 +73,24 @@
   .tag.v1 { background: var(--warn-soft); color: var(--warn); }
   .tag.now { background: var(--accent-soft); color: var(--accent); }
 
+  /* Pipeline & repo map */
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+  .chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid; color: #1d1d1b; }
+  .chip.ext { border-style: dashed; background: transparent; color: var(--text); }
+  details.flow { border-top: 1px solid var(--line); padding: 8px 0; }
+  details.flow:first-of-type { border-top: 0; }
+  details.flow > summary { cursor: pointer; font-weight: 600; }
+  details.flow > summary .muted { font-weight: 400; }
+  .diagram { overflow-x: auto; padding: 10px 0 4px; }
+  .diagram svg { max-width: none !important; height: auto; }
+  .diagram pre { background: var(--code); padding: 10px; border-radius: 8px; font-size: 13px; }
+  ul.tree { list-style: none; margin: 0; padding-left: 18px; font-size: 14px; }
+  #repo-tree > ul.tree { padding-left: 0; }
+  ul.tree li { padding: 2px 0; }
+  ul.tree summary { cursor: pointer; }
+  ul.tree .muted { margin-left: 4px; }
+  .tag.ign { background: var(--code); color: var(--muted); }
+
   /* Ask */
   textarea {
     width: 100%; min-height: 90px; resize: vertical; padding: 10px; font: inherit;
@@ -140,7 +158,7 @@
 
   <nav>
     <a href="#now">Now</a><a href="#ask">Ask</a><a href="#steps">Build order</a>
-    <a href="#glossary">Glossary</a><a href="#decisions">Decisions</a>
+    <a href="#pipeline">Pipeline &amp; repo</a><a href="#glossary">Glossary</a><a href="#decisions">Decisions</a>
     <a href="#log">Log</a><a href="#sources">Sources</a>
   </nav>
 
@@ -185,6 +203,24 @@
   <section id="steps">
     <h2>Build order</h2>
     <ol class="steps" id="step-list"></ol>
+  </section>
+
+  <section id="pipeline">
+    <div class="row between">
+      <h2>Pipeline &amp; repo map</h2>
+      <button id="map-refresh" title="Re-read the code and redraw">Refresh</button>
+    </div>
+    <p class="muted small">Drawn live from your code every time the page loads. Each diagram starts at an
+      entry point (an API endpoint or a script) and shows the functions it calls, numbered in the order
+      they run. Change the code, then press Refresh.</p>
+    <div class="legend" id="pipe-legend"></div>
+    <div id="pipe"><p class="empty">Reading the code…</p></div>
+
+    <h3>Repository</h3>
+    <p class="muted small">Folder notes come from the Structure section of the design doc; file notes
+      come from the first line of each Python file's docstring.</p>
+    <div id="repo-tree"><p class="empty">Reading the repo…</p></div>
+    <p class="muted small" id="repo-planned"></p>
   </section>
 
   <section id="glossary">
@@ -300,11 +336,13 @@ async function load(path) {
 
 function renderAll(md) {
   // Build order and current step
-  const current = Number((md.design.match(/\*\*Current step: (\d+)\*\*/) || [])[1] ?? 0);
+  // Step IDs can have letters (5b, 5c…), so compare by position in the table, not by number.
+  const current = (md.design.match(/\*\*Current step: (\w+)\*\*/) || [])[1] ?? "0";
   const steps = (tables(section(md.design, /Build order/))[0] || { rows: [] }).rows.map((r) => ({
-    n: Number(r[0]), what: r[1], learn: r[2],
+    n: r[0].trim(), what: r[1], learn: r[2],
   }));
-  const isDone = (s) => s.what.includes("✅") || s.n < current;
+  const curIdx = steps.findIndex((s) => s.n === current);
+  const isDone = (s) => s.what.includes("✅") || (curIdx >= 0 && steps.indexOf(s) < curIdx);
   const done = steps.filter(isDone).length;
   const now = steps.find((s) => s.n === current);
 
@@ -478,6 +516,7 @@ async function send(text, { fresh = false } = {}) {
     saveChat();
     drawChat();
     loadNotes();  // Claude may have updated your notes
+    loadMap();
     $("q").focus();
   }
 }
@@ -523,6 +562,288 @@ async function loadNotes() {
   }
 }
 loadNotes();
+
+// ---------- Pipeline & repo map (read live from the code) ----------
+
+const REPO_ROOT = "../../";                         // the server serves the repo root
+const CODE_DIRS = ["src/paper_companion/", "eval/"]; // where the pipeline code lives
+const MAX_DEPTH = 5;                                // how deep call trees go
+const PALETTE = [
+  ["#e8edfc", "#3a5bd9"], ["#e3f3e8", "#2f8a4f"], ["#fdf1df", "#a15c00"], ["#f3e8fc", "#7a3ad9"],
+  ["#fce8ec", "#c0392b"], ["#e6f6f7", "#16808a"], ["#f5f0e1", "#7d6608"], ["#f0f0ec", "#6b6b66"],
+];
+
+// --- .gitignore: enough of the syntax to mark ignored folders and files
+function gitignoreMatcher(text) {
+  const rules = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("!"))
+    .map((p) => {
+      const dirOnly = p.endsWith("/");
+      p = p.replace(/\/$/, "");
+      const anchored = p.startsWith("/") || p.includes("/");
+      p = p.replace(/^\//, "");
+      const re = new RegExp("^" + p.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]") + "$");
+      return { re, dirOnly, anchored };
+    });
+  return (path, isDir) => {
+    const clean = path.replace(/\/$/, "");
+    const base = clean.split("/").pop();
+    return rules.some((r) => (!r.dirOnly || isDir) && (r.anchored ? r.re.test(clean) : r.re.test(base)));
+  };
+}
+
+// --- Directory listings from the dashboard server (Python's http.server)
+async function listDir(path) {
+  const res = await fetch(REPO_ROOT + path, { cache: "no-store" });
+  if (!res.ok) return null;
+  const html = await res.text();
+  if (!html.includes("Directory listing for")) return null;  // folder has its own index.html
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return [...doc.querySelectorAll("li > a")].map((a) => decodeURIComponent(a.getAttribute("href")))
+    .filter((n) => !n.startsWith(".") && n !== "__pycache__/");
+}
+
+async function crawl(path, depth, ignored) {
+  const names = await listDir(path);
+  if (!names) return [];
+  const nodes = await Promise.all(names.map(async (name) => {
+    const full = path + name, isDir = name.endsWith("/");
+    const node = { name, path: full, isDir, ignored: ignored(full, isDir), kids: [] };
+    if (isDir && !node.ignored && depth < 4) node.kids = await crawl(full, depth + 1, ignored);
+    return node;
+  }));
+  return nodes.sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name));
+}
+
+const flatten = (nodes) => nodes.flatMap((n) => [n, ...flatten(n.kids)]);
+
+// --- Python parsing: just enough to find functions, imports, routes and calls
+function moduleName(path) {
+  return path.replace(/^src\//, "").replace(/\.py$/, "").replace(/\/__init__$/, "").replace(/\//g, ".");
+}
+
+function parsePython(path, text) {
+  const mod = { name: moduleName(path), file: path.replace(/^src\/paper_companion\//, ""),
+                pkg: path.replace(/^src\/paper_companion\//, "").split("/")[0].replace(/\.py$/, ""),
+                funcs: {}, imports: {}, aliases: {}, consts: {} };
+  const lines = text.split("\n");
+  let cur = null, route = null;
+  for (let i = 0; i < lines.length; i++) {
+    let l = lines[i], m;
+    // Join multi-line "from x import (a, b)" into one line
+    if (/^from \S+ import \($/.test(l.trim())) {
+      while (i + 1 < lines.length && !l.includes(")")) l += " " + lines[++i].trim();
+    }
+    if ((m = l.match(/^from (paper_companion[\w.]*) import (.+)$/))) {
+      for (const part of m[2].replace(/[()]/g, "").split(",")) {
+        const [name, alias] = part.trim().split(/\s+as\s+/);
+        if (name) mod.imports[(alias || name).trim()] = { mod: m[1], name: name.trim() };
+      }
+      continue;
+    }
+    if ((m = l.match(/^import (paper_companion[\w.]*)(?: as (\w+))?/))) { mod.aliases[m[2] || m[1]] = m[1]; continue; }
+    if ((m = l.match(/^([A-Z_][A-Z0-9_]*)\s*=\s*(.+)$/))) mod.consts[m[1]] = m[2];
+    if ((m = l.match(/^@\w+\.(get|post|put|patch|delete)\(\s*["']([^"']+)["']/))) { route = `${m[1].toUpperCase()} ${m[2]}`; continue; }
+    if ((m = l.match(/^(?:async\s+)?def (\w+)\(/))) {
+      cur = { name: m[1], body: [], route }; mod.funcs[m[1]] = cur; route = null; continue;
+    }
+    if (/^if __name__ == ["']__main__["']/.test(l)) { cur = { name: "__main__", body: [], route: null }; mod.funcs.__main__ = cur; continue; }
+    if (/^\S/.test(l) && !l.startsWith("@") && !l.startsWith("#")) cur = null;
+    else if (cur) cur.body.push(l);
+  }
+  // Module docstring (first line)
+  const doc = text.match(/^\s*(?:"""|''')\s*([^\n]*?)\s*(?:"""|'''|\n)/);
+  mod.doc = doc ? doc[1] : "";
+  return mod;
+}
+
+function describeUrl(arg, mod) {
+  const url = arg.match(/https?:\/\/([^"'{]+)/);
+  if (url) return url[1].replace(/\/$/, "") + "/…";
+  if (mod.consts[arg]) return arg;
+  return arg;
+}
+
+// Calls inside one function, in the order they appear
+function callsOf(fn, mod, mods) {
+  const out = [], seen = new Set();
+  for (const raw of fn.body) {
+    const line = raw.replace(/#.*$/, "");
+    const re = /\b([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?\s*\(/g;
+    let m;
+    while ((m = re.exec(line))) {
+      const [, a, b] = m;
+      let call = null;
+      if (b && mod.aliases[a]) call = { id: `${mod.aliases[a]}:${b}` };
+      else if (b && a === "httpx" && /^(get|post|put|patch|delete|request)$/.test(b)) {
+        const arg = line.slice(m.index + m[0].length).split(/,|\)/)[0].trim();
+        call = { external: true, label: `HTTP ${b.toUpperCase()}`, detail: describeUrl(arg, mod) };
+        call.id = `ext:${call.label}:${call.detail}`;
+      } else if (!b && mod.funcs[a] && a !== fn.name) call = { id: `${mod.name}:${a}` };
+      else if (!b && mod.imports[a]) call = { id: `${mod.imports[a].mod}:${mod.imports[a].name}` };
+      if (!call || seen.has(call.id)) continue;
+      if (!call.external) {
+        const [mn, fnName] = call.id.split(":");
+        if (!mods[mn] || !mods[mn].funcs[fnName]) continue;  // not one of our functions
+      }
+      seen.add(call.id);
+      out.push(call);
+    }
+  }
+  return out;
+}
+
+function callTree(id, mods, depth = 0, path = []) {
+  const [mn, fnName] = id.split(":");
+  const mod = mods[mn], fn = mod.funcs[fnName];
+  const node = { id, name: fnName, file: mod.file, pkg: mod.pkg, route: fn.route, kids: [] };
+  if (depth >= MAX_DEPTH || path.includes(id)) return node;
+  node.kids = callsOf(fn, mod, mods).map((c) => c.external ? { ...c, kids: [] } : callTree(c.id, mods, depth + 1, [...path, id]));
+  return node;
+}
+
+function countNodes(n) { return 1 + n.kids.reduce((s, k) => s + countNodes(k), 0); }
+
+function mermaidFor(root, title, colors) {
+  const lines = ["flowchart LR"];
+  let n = 0;
+  const q = (s) => s.replace(/"/g, "#quot;");
+  const walk = (node, isRoot) => {
+    const id = "n" + n++;
+    let label, cls;
+    if (node.external) { label = `🌐 ${node.label}<br/><small>${node.detail}</small>`; cls = "ext"; }
+    else if (isRoot) { label = `<b>${title}</b><br/><small>${node.name === "__main__" ? node.file : `${node.name}() · ${node.file}`}</small>`; cls = node.pkg; }
+    else { label = `<b>${node.name}()</b><br/><small>${node.file}</small>`; cls = node.pkg; }
+    lines.push(`  ${id}["${q(label)}"]:::${cls}`);
+    node.kids.forEach((k, i) => lines.push(`  ${id} -->|${i + 1}| ${walk(k, false)}`));
+    return id;
+  };
+  walk(root, true);
+  for (const [pkg, [fill, stroke]] of Object.entries(colors)) {
+    lines.push(`  classDef ${pkg} fill:${fill},stroke:${stroke},color:#1d1d1b,stroke-width:1.5px`);
+  }
+  lines.push("  classDef ext fill:none,stroke:#888,stroke-dasharray:4 3");
+  return lines.join("\n");
+}
+
+function textTree(node, pre = "", last = true, isRoot = true) {
+  const name = node.external ? `🌐 ${node.label} ${node.detail}` : `${node.name}()  ${node.file}`;
+  const line = isRoot ? name : pre + (last ? "└─ " : "├─ ") + name;
+  const childPre = isRoot ? "" : pre + (last ? "   " : "│  ");
+  return [line, ...node.kids.map((k, i) => textTree(k, childPre, i === node.kids.length - 1, false))].join("\n");
+}
+
+let mermaidLib = null;
+async function getMermaid() {
+  if (!mermaidLib) {
+    mermaidLib = (await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs")).default;
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaidLib.initialize({ startOnLoad: false, theme: dark ? "dark" : "neutral",
+                            flowchart: { htmlLabels: true, curve: "basis" } });
+  }
+  return mermaidLib;
+}
+
+function renderTree(nodes, notes, depth = 0) {
+  return `<ul class="tree">${nodes.map((n) => {
+    const note = notes.get(n.path) || notes.get(n.name) || n.doc || "";
+    const label = `<code>${esc(n.name)}</code>` +
+      (n.ignored ? ' <span class="tag ign">gitignored</span>' : "") +
+      (note ? ` <span class="muted small">${inline(note)}</span>` : "");
+    if (!n.isDir || !n.kids.length) return `<li>${label}</li>`;
+    const open = depth < 2 && n.kids.length <= 12 ? " open" : "";
+    return `<li><details${open}><summary>${label}</summary>${renderTree(n.kids, notes, depth + 1)}</details></li>`;
+  }).join("")}</ul>`;
+}
+
+let mapRun = 0;
+async function loadMap() {
+  const run = ++mapRun;
+  try {
+    const [design, gitignore] = await Promise.all([
+      load(FILES.design),
+      fetch(REPO_ROOT + ".gitignore", { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")),
+    ]);
+    const tree = await crawl("", 0, gitignoreMatcher(gitignore));
+    const all = flatten(tree);
+
+    // Read every Python file once: docstrings for the tree, code for the diagrams
+    const pyFiles = all.filter((n) => !n.isDir && n.name.endsWith(".py"));
+    await Promise.all(pyFiles.map(async (n) => {
+      n.text = await load(REPO_ROOT + n.path).catch(() => "");
+      n.doc = parsePython(n.path, n.text).doc;
+    }));
+
+    // ----- Pipeline diagrams
+    const mods = {};
+    for (const f of pyFiles.filter((f) => CODE_DIRS.some((d) => f.path.startsWith(d)))) {
+      const mod = parsePython(f.path, f.text);
+      mods[mod.name] = mod;
+    }
+    const entries = [];
+    for (const mod of Object.values(mods)) {
+      for (const fn of Object.values(mod.funcs)) {
+        if (fn.route) entries.push({ id: `${mod.name}:${fn.name}`, title: fn.route, kind: "API endpoint" });
+      }
+    }
+    for (const mod of Object.values(mods)) {
+      if (mod.funcs.__main__) entries.push({ id: `${mod.name}:__main__`, title: `uv run python ${mod.file}`, kind: "script" });
+    }
+    const trees = entries.map((e) => ({ ...e, root: callTree(e.id, mods) }));
+    const withCalls = trees.filter((t) => t.root.kids.length);
+    const trivial = trees.filter((t) => !t.root.kids.length);
+
+    // Colour only the folders that actually appear in a diagram
+    const used = new Set();
+    const collect = (n) => { if (!n.external) used.add(n.pkg); n.kids.forEach(collect); };
+    withCalls.forEach((t) => collect(t.root));
+    const pkgs = [...used].sort();
+    const colors = Object.fromEntries(pkgs.map((p, i) => [p, PALETTE[i % PALETTE.length]]));
+    $("pipe-legend").innerHTML = pkgs.map((p) =>
+      `<span class="chip" style="background:${colors[p][0]};border-color:${colors[p][1]}">${esc(p)}/</span>`).join("") +
+      '<span class="chip ext">🌐 network call (another server)</span>';
+
+    let mermaid = null;
+    try { mermaid = await getMermaid(); } catch { /* offline: fall back to text trees */ }
+    const blocks = [];
+    for (const [i, t] of withCalls.entries()) {
+      let body;
+      if (mermaid) {
+        try { body = (await mermaid.render(`pipe-${run}-${i}`, mermaidFor(t.root, t.title, colors))).svg; }
+        catch (e) { body = `<pre>${esc(textTree(t.root))}</pre>`; }
+      } else {
+        body = `<pre>${esc(textTree(t.root))}</pre>`;
+      }
+      const open = t.kind === "API endpoint" ? " open" : "";
+      blocks.push(`<details class="flow"${open}><summary>${esc(t.title)}
+        <span class="muted small">· ${t.kind} · ${countNodes(t.root) - 1} calls</span></summary>
+        <div class="diagram">${body}</div></details>`);
+    }
+    if (trivial.length) {
+      blocks.push(`<p class="muted small">No calls into your code: ${trivial.map((t) => `<code>${esc(t.title)}</code>`).join(", ")}</p>`);
+    }
+    if (!mermaid) blocks.unshift('<p class="muted small">Diagram library not reachable (offline?), showing text trees.</p>');
+    if (run !== mapRun) return;  // a newer refresh started
+    $("pipe").innerHTML = blocks.join("") || '<p class="empty">No entry points found yet (API routes or <code>if __name__ == "__main__"</code> scripts).</p>';
+
+    // ----- Repo tree, annotated from the design doc's Structure section
+    const notes = new Map();
+    for (const l of section(design, /Structure/).split("\n")) {
+      const m = l.match(/(?:[├└]──\s+|^)([\w./-]+\/?)\s+#\s*(.+)$/);
+      if (m) notes.set(m[1], m[2]);
+    }
+    $("repo-tree").innerHTML = renderTree(tree, notes);
+    const have = new Set(all.map((n) => n.name).concat(all.map((n) => n.path)));
+    const planned = [...notes.keys()].filter((k) => !have.has(k) && !have.has(k.split("/").filter(Boolean).pop() + (k.endsWith("/") ? "/" : "")));
+    $("repo-planned").innerHTML = planned.length
+      ? `Planned in the design doc, not created yet: ${planned.map((p) => `<code>${esc(p)}</code> (${inline(notes.get(p))})`).join(", ")}`
+      : "";
+  } catch (e) {
+    $("pipe").innerHTML = `<p class="empty">Couldn't read the code: ${esc(String(e.message || e))}</p>`;
+    $("repo-tree").innerHTML = "";
+  }
+}
+$("map-refresh").onclick = loadMap;
+loadMap();
 </script>
 </body>
 </html>

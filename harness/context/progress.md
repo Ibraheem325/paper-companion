@@ -5,14 +5,36 @@ of `../docs/design.md`; update both when a step is finished.
 
 Last synced commit: (none yet; run `/kb-sync`)
 
-## Current step: 5d, Docker: containerize the API
+## Current step: 6, Improve retrieval (chunking, hybrid keyword + vector, reranker), measured
 
-**Goal:** package the API (Python, code, dependencies) into a Docker image so it runs with one `docker run`. `llama-server` stays on the Mac (Docker on macOS can't use the M1 GPU); the container reaches it via `LLM_URL`.
+**Goal:** cut the 13 retrieval misses from the Step 5 baseline (F1 0.45, hit@5 63%), changing one thing at a time and re-running `eval/qasper.py` after each change.
 
 **Done so far:** nothing yet.
 
 **Next action:**
-- Start 5d: install Docker Desktop and check it runs (mind the 8 GB RAM)
+- Review the pipeline before starting (Phase A: fetch → chunk → embed → save; Phase B: embed question → search → prompt → Llama); dashboard "Pipeline & repo map" shows it live
+
+**Open questions:**
+- Some retrieval misses may be false (evidence longer than one chunk can't match as one substring): check before trusting hit@k changes
+- BERT 1810.04805 "What are the two pre-training tasks?" is the Step 6 test case (MLM chunk not retrieved)
+
+## Finished: Step 5d, Docker: containerize the API ✅ (2026-12-03)
+
+Files: `Dockerfile`, `.dockerignore` (repo root). Build: `docker build -t paper-companion-api .`; run: `docker run --rm -p 8002:8000 -v "$PWD/data:/app/data" paper-companion-api`.
+- Docker Desktop via Homebrew, memory capped at 3 GB; `hello-world` pulled the `arm64v8` image
+- `python:3.12-slim` + uv; dependencies layer first (`uv sync --frozen --no-dev --no-install-project`, 86 s), then `src` (2 s), then bge-small baked in (44 s)
+- `LLM_URL=http://host.docker.internal:8080/...`: llama-server stays on the Mac (no M1 GPU inside Docker)
+- `/health` and `/ask` worked from the container: same answer and sources as on the Mac; scores differ in the 7th decimal (Linux CPU vs macOS rounding), ranking identical
+- README: "Run with Docker" section
+
+**Gotchas hit:**
+- Port 8000 is the harness dashboard (`harness/site/server.py`), which was also why `fastapi dev` failed in 5b
+- The Dockerfile must be named exactly `Dockerfile` (no extension)
+- `datasets` is still a main dependency, so it ships in the image (decision #20 says eval shouldn't)
+
+## Finished: Step 5, the v1 milestone ✅
+
+All four "v1 is done when" points in `docs/design.md` §1 are met (answers with section citations, "I do not know" when the answer isn't there, local Llama 3.2 3B, a measured QASPER score), and 5b–5d made it a runnable, tested, documented, containerized service.
 
 ## Finished: Step 5c, README + a few tests ✅ (2026-12-03)
 
@@ -115,6 +137,7 @@ Newest first. One line per session: date, what I tried, what I learned.
 
 | Date | Step | What I did | What I learned |
 |---|---|---|---|
+| 2026-12-03 | 5d ✅ | Merged GitHub README edits; built the dashboard pipeline/repo map; Dockerfile for the API, ran it with the LLM on the host | Image vs container, layers and caching, port mapping, volumes, host.docker.internal; pull before pushing after editing on GitHub |
 | 2026-12-03 | 5c ✅ | pytest tests for chunking + API (TestClient); wrote the README | Tests pin down behaviour so later changes can't silently break it; tests live next to `src/`, not in it; a README shows score + limitations honestly |
 | 2026-12-03 | 5 ✅, 5b ✅ | Moved eval into `eval/qasper.py` (smoke test matched notebook); built FastAPI `/health`, `/papers`, `/ask`; diagnosed a wrong BERT answer | Eval code belongs next to `src/`, not in it; endpoints + Pydantic models + status codes; the API made a retrieval miss visible (MLM never retrieved) |
 | 2026-12-03 | 5 | Added temperature=0 to `answer()`; ran labelling on 20 papers (55 questions); re-ran 5 server errors | Baseline F1 0.45; retrieval misses ≈ generation misses at scale; small samples hide whole failure types |
